@@ -28,6 +28,23 @@ import {
 } from 'lucide-react';
 import { formatDate, parseDate, getDaysRemainingInTrash } from '../../services/sheetService';
 
+function formatNoteText(note) {
+  if (!note) return '';
+  if (typeof note === 'object') return typeof note.note === 'string' ? note.note : '';
+  if (typeof note === 'string') {
+    if (note.trim().startsWith('{"id":')) {
+      try {
+        const parsed = JSON.parse(note);
+        return typeof parsed.note === 'string' ? parsed.note : '';
+      } catch {
+        return '';
+      }
+    }
+    return note;
+  }
+  return String(note);
+}
+
 export default function DataTable({
   records,
   trashedRecords = [],
@@ -180,7 +197,7 @@ export default function DataTable({
       r.status,
       r.status === 'Received' ? r.amount : (r.status === 'Partial' ? (r.paidAmount || 0) : 0),
       r.status === 'Pending' ? r.amount : (r.status === 'Partial' ? (r.pendingAmount || 0) : 0),
-      `"${(r.note || '').replace(/"/g, '""')}"`
+      `"${(formatNoteText(r.note) || '').replace(/"/g, '""')}"`
     ]);
     const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
     const encodedUri = encodeURI(csvContent);
@@ -360,7 +377,7 @@ export default function DataTable({
                   <td class="text-right" style="color: #16a34a;">₹${Number(paid).toLocaleString('en-IN')}</td>
                   <td class="text-right" style="color: #d97706; font-weight: 700;">₹${Number(due).toLocaleString('en-IN')}</td>
                   <td><span class="badge ${badgeClass}">${r.status}</span></td>
-                  <td style="color: #64748b; font-size: 12px;">${r.note || '—'}</td>
+                  <td style="color: #64748b; font-size: 12px;">${formatNoteText(r.note) || '—'}</td>
                 </tr>
               `;
             }).join('')}
@@ -819,14 +836,14 @@ Thank you for your continuous business!
                     <span>Screen: {record.size}</span>
                   </div>
                 )}
-                {record.note && (
+                {formatNoteText(record.note) && (
                   <div 
                     className="mobile-card-note-pill" 
                     onClick={() => onOpenNoteModal && onOpenNoteModal(record)}
                     title="Tap to edit note"
                   >
                     <StickyNote size={12} color="#fbbf24" style={{ flexShrink: 0 }} />
-                    <span>{record.note}</span>
+                    <span>{formatNoteText(record.note)}</span>
                   </div>
                 )}
               </div>
@@ -920,10 +937,10 @@ Thank you for your continuous business!
                       )}
                       <button 
                         onClick={() => onOpenNoteModal && onOpenNoteModal(record)}
-                        className={`btn btn-icon-sm ${record.note ? 'btn-note-active' : 'btn-secondary'}`}
-                        title={record.note ? `Note: ${record.note}` : "Add Note"}
+                        className={`btn btn-icon-sm ${formatNoteText(record.note) ? 'btn-note-active' : 'btn-secondary'}`}
+                        title={formatNoteText(record.note) ? `Note: ${formatNoteText(record.note)}` : "Add Note"}
                       >
-                        <StickyNote size={14} color={record.note ? "#fbbf24" : "#94a3b8"} />
+                        <StickyNote size={14} color={formatNoteText(record.note) ? "#fbbf24" : "#94a3b8"} />
                       </button>
                       <button 
                         onClick={() => onEditRecord(record)}
@@ -1023,14 +1040,14 @@ Thank you for your continuous business!
                     <div style={{ fontWeight: '600', color: 'var(--text-main)', fontSize: '13px' }}>
                       {record.client}
                     </div>
-                    {record.note && (
+                    {formatNoteText(record.note) && (
                       <div 
                         className="table-note-pill"
                         onClick={() => onOpenNoteModal && onOpenNoteModal(record)}
                         title="Click to view/edit note"
                       >
                         <StickyNote size={11} color="#fbbf24" style={{ flexShrink: 0 }} />
-                        <span className="table-note-text">{record.note}</span>
+                        <span className="table-note-text">{formatNoteText(record.note)}</span>
                       </div>
                     )}
                   </td>
@@ -1188,10 +1205,10 @@ Thank you for your continuous business!
                           )}
                           <button 
                             onClick={() => onOpenNoteModal && onOpenNoteModal(record)}
-                            className={`btn btn-icon-sm ${record.note ? 'btn-note-active' : 'btn-secondary'}`}
-                            title={record.note ? `Note: ${record.note}` : "Add Note"}
+                            className={`btn btn-icon-sm ${formatNoteText(record.note) ? 'btn-note-active' : 'btn-secondary'}`}
+                            title={formatNoteText(record.note) ? `Note: ${formatNoteText(record.note)}` : "Add Note"}
                           >
-                            <StickyNote size={13} color={record.note ? "#fbbf24" : "#94a3b8"} />
+                            <StickyNote size={13} color={formatNoteText(record.note) ? "#fbbf24" : "#94a3b8"} />
                           </button>
                           <button 
                             onClick={() => onEditRecord(record)}

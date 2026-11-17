@@ -23,7 +23,19 @@ export default function NoteModal({
 
   useEffect(() => {
     if (record) {
-      setNoteText(record.note || '');
+      let initial = record.note;
+      if (typeof initial === 'object') {
+        initial = initial?.note || '';
+      }
+      if (typeof initial === 'string' && initial.trim().startsWith('{"id":')) {
+        try {
+          const parsed = JSON.parse(initial);
+          initial = parsed.note || '';
+        } catch {
+          initial = '';
+        }
+      }
+      setNoteText(typeof initial === 'string' ? initial : '');
     } else {
       setNoteText('');
     }

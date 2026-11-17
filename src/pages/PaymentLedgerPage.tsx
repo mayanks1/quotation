@@ -367,15 +367,28 @@ export const PaymentLedgerPage: React.FC = () => {
   // Quick Note
   const handleSaveQuickNote = async (record: any, noteText: string) => {
     try {
-      await saveQuickNote(record, noteText);
+      let cleanNote = '';
+      if (typeof noteText === 'string') {
+        if (noteText.trim().startsWith('{"id":')) {
+          try {
+            const parsed = JSON.parse(noteText);
+            cleanNote = typeof parsed.note === 'string' ? parsed.note : '';
+          } catch {
+            cleanNote = '';
+          }
+        } else {
+          cleanNote = noteText;
+        }
+      }
+      await saveQuickNote(record, cleanNote);
       setRecords(prev => prev.map(r => {
         if (r.id === record.id || r.sheetRow === record.sheetRow) {
-          return { ...r, note: noteText };
+          return { ...r, note: cleanNote };
         }
         return r;
       }));
       setNoteModalRecord(null);
-      toast.success(noteText ? 'Event note saved!' : 'Event note cleared!');
+      toast.success(cleanNote ? 'Event note saved!' : 'Event note cleared!');
     } catch (err) {
       console.error(err);
       toast.error('Failed to save note.');
@@ -929,7 +942,11 @@ export const PaymentLedgerPage: React.FC = () => {
         <NoteModal
           isOpen={Boolean(noteModalRecord)}
           onClose={() => setNoteModalRecord(null)}
-          onSaveNote={(noteText: string) => handleSaveQuickNote(noteModalRecord, noteText)}
+          onSaveNote={(targetOrText: any, maybeText?: string) => {
+            const rec = maybeText !== undefined ? targetOrText : noteModalRecord;
+            const text = maybeText !== undefined ? maybeText : targetOrText;
+            handleSaveQuickNote(rec, text);
+          }}
           record={noteModalRecord}
           isSaving={false}
         />
