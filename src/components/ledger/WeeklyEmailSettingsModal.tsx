@@ -60,6 +60,8 @@ export interface WeeklyEmailConfig {
   template: WeeklyEmailTemplateConfig;
   updatedAt?: string;
   updatedBy?: string;
+  lastAutoSentAt?: string;
+  lastAutoSentDateIst?: string;
 }
 
 const STORAGE_KEY = 'tisha_weekly_email_settings_v2';
@@ -493,17 +495,31 @@ export const WeeklyEmailSettingsModal: React.FC<Props> = ({ isOpen, onClose }) =
   };
 
   const copyCronSql = () => {
+    const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://dsyicahqdiavaidsjmvl.supabase.co';
+    const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_1xz2VR6veUpoVGMxjtC18Q_1CRofOJn';
     const sql = `-- Schedule ${config.frequency.toUpperCase()} at ${config.timeStr} IST (${cronExpression} UTC)
+CREATE EXTENSION IF NOT EXISTS pg_cron;
+CREATE EXTENSION IF NOT EXISTS pg_net;
+
+DO $$
+BEGIN
+  PERFORM cron.unschedule('weekly-tisha-ledger-email-summary');
+EXCEPTION WHEN OTHERS THEN
+  NULL;
+END $$;
+
 SELECT cron.schedule(
   'weekly-tisha-ledger-email-summary',
   '${cronExpression}',
   $$
   SELECT net.http_post(
-    url := 'https://dsyicahqdiavaidsjmvl.supabase.co/functions/v1/send-weekly-ledger-summary',
+    url := '${supabaseUrl}/functions/v1/send-weekly-ledger-summary',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
-      'Authorization', 'Bearer ' || current_setting('app.settings.service_role_key', true)
-    )
+      'apikey', '${supabaseKey}',
+      'Authorization', 'Bearer ${supabaseKey}'
+    ),
+    body := '{}'::jsonb
   );
   $$
 );`;
@@ -731,25 +747,40 @@ SELECT cron.schedule(
                 </div>
               </div>
 
-              {/* PostgreSQL pg_cron Info Box */}
-              <div className="p-3.5 rounded-xl bg-slate-800/40 border border-slate-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="text-xs flex flex-wrap items-center gap-2">
-                  <span className="text-slate-300 font-semibold whitespace-nowrap">Cron Expression:</span>
-                  <code className="text-amber-300 bg-slate-950 border border-slate-800 px-2.5 py-1 rounded-md font-mono text-xs font-bold whitespace-nowrap tracking-wider shadow-inner">
-                    {cronExpression}
-                  </code>
-                  <span className="text-[11px] text-slate-400 font-normal">
-                    ({config.frequency === 'daily' ? 'Daily' : `Every ${config.dayOfWeek}`} at {config.timeStr} IST)
-                  </span>
+              {/* PostgreSQL pg_cron & Cloud Scheduler Info Box */}
+              <div className="p-3.5 rounded-xl bg-slate-800/40 border border-slate-700/60 space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="text-xs flex flex-wrap items-center gap-2">
+                    <span className="text-slate-300 font-semibold whitespace-nowrap">Cron Expression:</span>
+                    <code className="text-amber-300 bg-slate-950 border border-slate-800 px-2.5 py-1 rounded-md font-mono text-xs font-bold whitespace-nowrap tracking-wider shadow-inner">
+                      {cronExpression}
+                    </code>
+                    <span className="text-[11px] text-slate-400 font-normal">
+                      ({config.frequency === 'daily'
+                        ? 'Daily'
+                        : config.frequency === 'biweekly'
+                        ? `Bi-Weekly on ${config.dayOfWeek}`
+                        : config.frequency === 'monthly_1st'
+                        ? '1st of every month'
+                        : config.frequency === 'monthly_15th'
+                        ? '15th of every month'
+                        : config.frequency === 'monthly_end'
+                        ? 'Last day of month'
+                        : `Every ${config.dayOfWeek}`} at {config.timeStr} IST)
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={copyCronSql}
+                    className="flex items-center justify-center gap-1.5 text-[11px] font-bold text-indigo-300 hover:text-white px-3 py-1.5 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 transition-all shrink-0 cursor-pointer w-full sm:w-auto"
+                  >
+                    {copiedCron ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
+                    <span>{copiedCron ? 'Copied SQL' : 'Copy pg_cron SQL'}</span>
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={copyCronSql}
-                  className="flex items-center justify-center gap-1.5 text-[11px] font-bold text-indigo-300 hover:text-white px-3 py-1.5 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 transition-all shrink-0 cursor-pointer w-full sm:w-auto"
-                >
-                  {copiedCron ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
-                  <span>{copiedCron ? 'Copied SQL' : 'Copy pg_cron SQL'}</span>
-                </button>
+                <div className="text-[11px] text-slate-400 leading-relaxed border-t border-slate-700/50 pt-2">
+                  Saving this form updates your cloud schedule automatically. If you also use Supabase <code className="text-slate-300">pg_cron</code>, re-run the updated SQL above in Supabase SQL Editor so the Authorization header is included.
+                </div>
               </div>
             </div>
           )}
@@ -1238,9 +1269,14 @@ SELECT cron.schedule(
 
         {/* Modal Footer */}
         <div className="px-4 sm:px-6 py-3 sm:py-3.5 bg-slate-950 border-t border-slate-800 flex items-center justify-between gap-2.5 shrink-0">
-          <div className="text-[10.5px] sm:text-xs text-slate-400 whitespace-nowrap">
+          <div className="text-[10.5px] sm:text-xs text-slate-400 flex flex-wrap items-center gap-x-3 gap-y-0.5">
             {config.updatedAt && (
               <span>Last saved: {new Date(config.updatedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
+            )}
+            {config.lastAutoSentAt && (
+              <span className="text-emerald-400/90">
+                Last auto-sent: {new Date(config.lastAutoSentAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}
+              </span>
             )}
           </div>
 

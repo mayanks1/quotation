@@ -1,0 +1,39 @@
+name: Automated Weekly Ledger Email Digest
+
+on:
+  schedule:
+    # Runs every hour at :30 UTC (every :00 IST, e.g., 10:00 AM IST on Sunday).
+    # The script reads the live schedule saved in Supabase `weekly_email_settings`
+    # so changing the day/time/frequency in the app UI works automatically.
+    - cron: '30 * * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Force send immediately regardless of day/time schedule'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+
+jobs:
+  dispatch-weekly-digest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Check schedule and dispatch weekly ledger email
+        run: |
+          if [ "${{ github.event.inputs.force }}" = "true" ]; then
+            node scripts/dispatch-weekly-email.mjs --force
+          else
+            node scripts/dispatch-weekly-email.mjs
+          fi
+

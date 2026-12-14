@@ -1,25 +1,35 @@
 -- =========================================================================
 -- SUPABASE PG_CRON SCHEDULE: AUTOMATED WEEKLY LEDGER EMAIL
 -- =========================================================================
--- This schedules the Edge Function to run automatically every Monday at 9:00 AM IST (03:30 AM UTC)
+-- This schedules the Edge Function to run automatically every Sunday at 10:00 AM IST (04:30 AM UTC)
 
 -- 1. Enable required Supabase extensions
 CREATE EXTENSION IF NOT EXISTS pg_cron;
 CREATE EXTENSION IF NOT EXISTS pg_net;
 
--- 2. Schedule the weekly job
+-- 2. Replace any existing job with the same name
+DO $$
+BEGIN
+  PERFORM cron.unschedule('weekly-tisha-ledger-email-summary');
+EXCEPTION WHEN OTHERS THEN
+  NULL;
+END $$;
+
+-- 3. Schedule the weekly job
 -- Cron format: (minute hour day-of-month month day-of-week)
--- '30 3 * * 1' = Every Monday at 03:30 UTC = 09:00 AM IST
+-- '30 4 * * 0' = Every Sunday at 04:30 UTC = 10:00 AM IST
 SELECT cron.schedule(
   'weekly-tisha-ledger-email-summary',
-  '30 3 * * 1',
+  '30 4 * * 0',
   $$
   SELECT net.http_post(
     url := 'https://dsyicahqdiavaidsjmvl.supabase.co/functions/v1/send-weekly-ledger-summary',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
-      'Authorization', 'Bearer ' || current_setting('app.settings.service_role_key', true)
-    )
+      'apikey', 'sb_publishable_1xz2VR6veUpoVGMxjtC18Q_1CRofOJn',
+      'Authorization', 'Bearer sb_publishable_1xz2VR6veUpoVGMxjtC18Q_1CRofOJn'
+    ),
+    body := '{}'::jsonb
   );
   $$
 );
@@ -37,7 +47,8 @@ SELECT cron.schedule(
 -- Trigger the job immediately for testing:
 -- SELECT net.http_post(
 --   url := 'https://dsyicahqdiavaidsjmvl.supabase.co/functions/v1/send-weekly-ledger-summary',
---   headers := '{"Content-Type": "application/json"}'::jsonb
+--   headers := '{"Content-Type": "application/json", "apikey": "sb_publishable_1xz2VR6veUpoVGMxjtC18Q_1CRofOJn", "Authorization": "Bearer sb_publishable_1xz2VR6veUpoVGMxjtC18Q_1CRofOJn"}'::jsonb,
+--   body := '{}'::jsonb
 -- );
 
 -- To unschedule/remove the cron job if needed:
