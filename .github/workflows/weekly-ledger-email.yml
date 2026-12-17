@@ -2,10 +2,9 @@ name: Automated Weekly Ledger Email Digest
 
 on:
   schedule:
-    # Runs every hour at :30 UTC (every :00 IST, e.g., 10:00 AM IST on Sunday).
-    # The script reads the live schedule saved in Supabase `weekly_email_settings`
-    # so changing the day/time/frequency in the app UI works automatically.
-    - cron: '30 * * * *'
+    # Runs every 30 minutes (:00 and :30 IST) and checks the live UI schedule
+    # saved in Supabase `weekly_email_settings`.
+    - cron: '0,30 * * * *'
   workflow_dispatch:
     inputs:
       force:

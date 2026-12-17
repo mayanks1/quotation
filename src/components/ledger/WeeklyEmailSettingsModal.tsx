@@ -222,6 +222,9 @@ export const WeeklyEmailSettingsModal: React.FC<Props> = ({ isOpen, onClose }) =
   const [copiedCron, setCopiedCron] = useState(false);
   const [previewHtml, setPreviewHtml] = useState<string>('');
   const [loadingPreview, setLoadingPreview] = useState(false);
+  const [initialScheduleKey, setInitialScheduleKey] = useState<string>(() =>
+    `${config.enabled}|${config.frequency}|${config.dayOfWeek}|${config.timeStr}`
+  );
 
   // Load latest settings from Supabase company_settings table
   useEffect(() => {
@@ -245,6 +248,9 @@ export const WeeklyEmailSettingsModal: React.FC<Props> = ({ isOpen, onClose }) =
             };
             setConfig(loaded);
             setRecipientsInput((loaded.recipients || []).join(', '));
+            setInitialScheduleKey(
+              `${loaded.enabled}|${loaded.frequency}|${loaded.dayOfWeek}|${loaded.timeStr}`
+            );
             try {
               localStorage.setItem(STORAGE_KEY, JSON.stringify(loaded));
             } catch (e) { }
@@ -383,9 +389,13 @@ export const WeeklyEmailSettingsModal: React.FC<Props> = ({ isOpen, onClose }) =
       return;
     }
 
+    const currentScheduleKey = `${config.enabled}|${config.frequency}|${config.dayOfWeek}|${config.timeStr}`;
+    const scheduleChanged = currentScheduleKey !== initialScheduleKey;
+
     const updatedConfig: WeeklyEmailConfig = {
       ...config,
       recipients: emails,
+      lastAutoSentDateIst: scheduleChanged ? undefined : config.lastAutoSentDateIst,
       updatedAt: new Date().toISOString(),
       updatedBy: userEmail
     };
@@ -394,6 +404,7 @@ export const WeeklyEmailSettingsModal: React.FC<Props> = ({ isOpen, onClose }) =
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedConfig));
       setConfig(updatedConfig);
+      setInitialScheduleKey(currentScheduleKey);
 
       if (isSupabaseConfigured() && supabase) {
         const { error } = await supabase
@@ -497,9 +508,141 @@ export const WeeklyEmailSettingsModal: React.FC<Props> = ({ isOpen, onClose }) =
   const copyCronSql = () => {
     const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://dsyicahqdiavaidsjmvl.supabase.co';
     const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_1xz2VR6veUpoVGMxjtC18Q_1CRofOJn';
-    const sql = `-- Schedule ${config.frequency.toUpperCase()} at ${config.timeStr} IST (${cronExpression} UTC)
+    const sql = `-- ONE-TIME DYNAMIC AUTO-SCHEDULER SETUP
+-- Reads your saved UI settings from company_settings (weekly_email_settings) automatically.
+-- After running this once, any Frequency / Day / Time / Pause change in the UI works automatically!
+
 CREATE EXTENSION IF NOT EXISTS pg_cron;
 CREATE EXTENSION IF NOT EXISTS pg_net;
+
+CREATE OR REPLACE FUNCTION public.check_and_send_weekly_ledger_email()
+RETURNS text
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+  v_profile jsonb;
+  v_enabled boolean;
+  v_frequency text;
+  v_day_of_week text;
+  v_time_str text;
+  v_recipients jsonb;
+  v_last_sent_date text;
+  v_last_sent_at timestamptz;
+  v_now_ist timestamp;
+  v_ist_date text;
+  v_ist_weekday text;
+  v_ist_day int;
+  v_ist_last_day int;
+  v_ist_minutes int;
+  v_target_h int;
+  v_target_m int;
+  v_target_minutes int;
+  v_day_matches boolean := false;
+  v_updated_profile jsonb;
+BEGIN
+  SELECT profile INTO v_profile
+  FROM public.company_settings
+  WHERE id = 'weekly_email_settings'
+  LIMIT 1;
+
+  IF v_profile IS NULL THEN
+    RETURN 'skip: weekly_email_settings not configured yet';
+  END IF;
+
+  v_enabled := COALESCE((v_profile->>'enabled')::boolean, true);
+  IF NOT v_enabled THEN
+    RETURN 'skip: paused in UI settings';
+  END IF;
+
+  v_recipients := v_profile->'recipients';
+  IF v_recipients IS NULL OR jsonb_typeof(v_recipients) <> 'array' OR jsonb_array_length(v_recipients) = 0 THEN
+    RETURN 'skip: no recipients configured';
+  END IF;
+
+  v_frequency := COALESCE(NULLIF(trim(v_profile->>'frequency'), ''), 'weekly');
+  v_day_of_week := COALESCE(NULLIF(trim(v_profile->>'dayOfWeek'), ''), 'Sunday');
+  v_time_str := COALESCE(NULLIF(trim(v_profile->>'timeStr'), ''), '10:00');
+  v_last_sent_date := v_profile->>'lastAutoSentDateIst';
+
+  v_now_ist := NOW() AT TIME ZONE 'Asia/Kolkata';
+  v_ist_date := to_char(v_now_ist, 'YYYY-MM-DD');
+  v_ist_weekday := trim(to_char(v_now_ist, 'FMDay'));
+  v_ist_day := EXTRACT(DAY FROM v_now_ist)::int;
+  v_ist_last_day := EXTRACT(DAY FROM (date_trunc('month', v_now_ist) + INTERVAL '1 month - 1 day'))::int;
+  v_ist_minutes := (EXTRACT(HOUR FROM v_now_ist)::int * 60) + EXTRACT(MINUTE FROM v_now_ist)::int;
+
+  IF v_last_sent_date = v_ist_date THEN
+    RETURN 'skip: already sent today (' || v_ist_date || ' IST)';
+  END IF;
+
+  IF v_frequency = 'daily' THEN
+    v_day_matches := true;
+  ELSIF v_frequency = 'weekly' THEN
+    v_day_matches := lower(v_ist_weekday) = lower(v_day_of_week);
+  ELSIF v_frequency = 'biweekly' THEN
+    IF lower(v_ist_weekday) = lower(v_day_of_week) THEN
+      IF (v_profile->>'lastAutoSentAt') IS NULL OR trim(v_profile->>'lastAutoSentAt') = '' THEN
+        v_day_matches := true;
+      ELSE
+        BEGIN
+          v_last_sent_at := (v_profile->>'lastAutoSentAt')::timestamptz;
+          v_day_matches := (NOW() - v_last_sent_at) >= INTERVAL '13 days';
+        EXCEPTION WHEN OTHERS THEN
+          v_day_matches := true;
+        END;
+      END IF;
+    END IF;
+  ELSIF v_frequency = 'monthly_1st' THEN
+    v_day_matches := (v_ist_day = 1);
+  ELSIF v_frequency = 'monthly_15th' THEN
+    v_day_matches := (v_ist_day = 15);
+  ELSIF v_frequency = 'monthly_end' THEN
+    v_day_matches := (v_ist_day = v_ist_last_day);
+  ELSE
+    v_day_matches := lower(v_ist_weekday) = lower(v_day_of_week);
+  END IF;
+
+  IF NOT v_day_matches THEN
+    RETURN 'skip: today (' || v_ist_weekday || ' ' || v_ist_date || ') does not match ' || v_frequency || '/' || v_day_of_week;
+  END IF;
+
+  v_target_h := COALESCE(NULLIF(split_part(v_time_str, ':', 1), '')::int, 10);
+  v_target_m := COALESCE(NULLIF(split_part(v_time_str, ':', 2), '')::int, 0);
+  v_target_minutes := (v_target_h * 60) + v_target_m;
+
+  IF v_ist_minutes < v_target_minutes THEN
+    RETURN 'skip: before scheduled time (' || to_char(v_now_ist, 'HH24:MI') || ' < ' || v_time_str || ' IST)';
+  END IF;
+
+  IF v_ist_minutes >= (v_target_minutes + 180) THEN
+    RETURN 'skip: past dispatch window for ' || v_time_str || ' IST';
+  END IF;
+
+  v_updated_profile := v_profile
+    || jsonb_build_object(
+         'lastAutoSentAt', to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+         'lastAutoSentDateIst', v_ist_date
+       );
+
+  UPDATE public.company_settings
+  SET profile = v_updated_profile,
+      updated_at = NOW()
+  WHERE id = 'weekly_email_settings';
+
+  PERFORM net.http_post(
+    url := '${supabaseUrl}/functions/v1/send-weekly-ledger-summary',
+    headers := jsonb_build_object(
+      'Content-Type', 'application/json',
+      'apikey', '${supabaseKey}',
+      'Authorization', 'Bearer ${supabaseKey}'
+    ),
+    body := '{}'::jsonb
+  );
+
+  RETURN 'dispatched: ' || v_frequency || ' / ' || v_day_of_week || ' at ' || v_time_str || ' IST';
+END;
+$$;
 
 DO $$
 BEGIN
@@ -510,22 +653,12 @@ END $$;
 
 SELECT cron.schedule(
   'weekly-tisha-ledger-email-summary',
-  '${cronExpression}',
-  $$
-  SELECT net.http_post(
-    url := '${supabaseUrl}/functions/v1/send-weekly-ledger-summary',
-    headers := jsonb_build_object(
-      'Content-Type', 'application/json',
-      'apikey', '${supabaseKey}',
-      'Authorization', 'Bearer ${supabaseKey}'
-    ),
-    body := '{}'::jsonb
-  );
-  $$
+  '0,30 * * * *',
+  $$SELECT public.check_and_send_weekly_ledger_email();$$
 );`;
     navigator.clipboard.writeText(sql);
     setCopiedCron(true);
-    toast.success('Cron Schedule SQL copied to clipboard!');
+    toast.success('1-Time Dynamic Auto-Scheduler SQL copied to clipboard!');
     setTimeout(() => setCopiedCron(false), 3000);
   };
 
@@ -747,11 +880,11 @@ SELECT cron.schedule(
                 </div>
               </div>
 
-              {/* PostgreSQL pg_cron & Cloud Scheduler Info Box */}
+              {/* UI-Controlled Dynamic Scheduler Info Box */}
               <div className="p-3.5 rounded-xl bg-slate-800/40 border border-slate-700/60 space-y-2.5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div className="text-xs flex flex-wrap items-center gap-2">
-                    <span className="text-slate-300 font-semibold whitespace-nowrap">Cron Expression:</span>
+                    <span className="text-slate-300 font-semibold whitespace-nowrap">Target Schedule:</span>
                     <code className="text-amber-300 bg-slate-950 border border-slate-800 px-2.5 py-1 rounded-md font-mono text-xs font-bold whitespace-nowrap tracking-wider shadow-inner">
                       {cronExpression}
                     </code>
@@ -775,11 +908,11 @@ SELECT cron.schedule(
                     className="flex items-center justify-center gap-1.5 text-[11px] font-bold text-indigo-300 hover:text-white px-3 py-1.5 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 transition-all shrink-0 cursor-pointer w-full sm:w-auto"
                   >
                     {copiedCron ? <Check size={13} className="text-emerald-400" /> : <Copy size={13} />}
-                    <span>{copiedCron ? 'Copied SQL' : 'Copy pg_cron SQL'}</span>
+                    <span>{copiedCron ? 'Copied 1-Time SQL' : 'Copy 1-Time Setup SQL'}</span>
                   </button>
                 </div>
                 <div className="text-[11px] text-slate-400 leading-relaxed border-t border-slate-700/50 pt-2">
-                  Saving this form updates your cloud schedule automatically. If you also use Supabase <code className="text-slate-300">pg_cron</code>, re-run the updated SQL above in Supabase SQL Editor so the Authorization header is included.
+                  All schedule settings above are controlled dynamically from this screen. Run the <strong className="text-slate-200">1-Time Setup SQL</strong> once in Supabase SQL Editor — after that, changing Frequency, Day, Time, or Active/Paused here works automatically with no SQL edits.
                 </div>
               </div>
             </div>
